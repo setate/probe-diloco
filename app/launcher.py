@@ -103,31 +103,73 @@ def ensure_uv() -> str:
     return uv
 
 
+def _find_signed_win_python() -> str | None:
+    local = Path(os.environ.get('LOCALAPPDATA', ''))
+    cands = [
+        local / 'Programs' / 'Python' / 'Python312' / 'python.exe',
+        local / 'Programs' / 'Python' / 'Python311' / 'python.exe',
+        Path('C:/Program Files/Python312/python.exe'),
+        Path('C:/Program Files/Python311/python.exe'),
+    ]
+    for c in cands:
+        if c.exists():
+            return str(c)
+    for name in ('python3.12', 'python3.11', 'python'):
+        p = shutil.which(name)
+        if p and 'WindowsApps' not in p:
+            return p
+    return None
+
+
 def ensure_runtime() -> Path:
     is_win = platform.system() == 'Windows'
     py_exe = VENV_DIR / ('Scripts/python.exe' if is_win else 'bin/python')
-    marker = RUNTIME_DIR / 'runtime_ready_v1'
+    marker = RUNTIME_DIR / 'runtime_ready_v2'
 
     if py_exe.exists() and marker.exists():
         return py_exe
 
-    uv = ensure_uv()
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-    print('[ProbeDiLoCo] Setting up isolated Python 3.12 + PyTorch runtime (first launch only)...', flush=True)
-    subprocess.check_call([uv, 'venv', str(VENV_DIR), '--python', '3.12'])
+    if VENV_DIR.exists():
+        shutil.rmtree(VENV_DIR, ignore_errors=True)
 
-    if is_win or platform.system() == 'Linux':
+    if is_win:
+        sys_py = _find_signed_win_python()
+        if not sys_py:
+            print('[ProbeDiLoCo] Installing official signed Python 3.12 via winget...', flush=True)
+            subprocess.check_call([
+                'winget', 'install', '-e', '--id', 'Python.Python.3.12',
+                '--scope', 'user', '--accept-source-agreements', '--accept-package-agreements',
+            ])
+            sys_py = _find_signed_win_python()
+        if not sys_py:
+            raise RuntimeError('Official Python 3.12 not found. Install from https://www.python.org/downloads/')
+        subprocess.check_call([sys_py, '-m', 'venv', str(VENV_DIR)])
+        subprocess.check_call([str(py_exe), '-m', 'pip', 'install', '--upgrade', 'pip'])
         subprocess.check_call([
-            uv, 'pip', 'install', '--python', str(py_exe),
+            str(py_exe), '-m', 'pip', 'install',
             'torch==2.6.0', '--index-url', 'https://download.pytorch.org/whl/cu124',
         ])
+        subprocess.check_call([
+            str(py_exe), '-m', 'pip', 'install',
+            'fastapi', 'uvicorn', 'httpx', 'numpy', 'pywebview',
+        ])
     else:
-        subprocess.check_call([uv, 'pip', 'install', '--python', str(py_exe), 'torch'])
+        uv = ensure_uv()
+        print('[ProbeDiLoCo] Setting up isolated Python 3.12 + PyTorch runtime (first launch only)...', flush=True)
+        subprocess.check_call([uv, 'venv', str(VENV_DIR), '--python', '3.12'])
+        if platform.system() == 'Linux':
+            subprocess.check_call([
+                uv, 'pip', 'install', '--python', str(py_exe),
+                'torch==2.6.0', '--index-url', 'https://download.pytorch.org/whl/cu124',
+            ])
+        else:
+            subprocess.check_call([uv, 'pip', 'install', '--python', str(py_exe), 'torch'])
+        subprocess.check_call([
+            uv, 'pip', 'install', '--python', str(py_exe),
+            'fastapi', 'uvicorn', 'httpx', 'numpy', 'pywebview',
+        ])
 
-    subprocess.check_call([
-        uv, 'pip', 'install', '--python', str(py_exe),
-        'fastapi', 'uvicorn', 'httpx', 'numpy', 'pywebview',
-    ])
     marker.write_text('ok', encoding='utf-8')
     return py_exe
 
