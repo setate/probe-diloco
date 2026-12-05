@@ -412,6 +412,23 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <div class="sub" id="updated">연결 중...</div>
   </div>
 
+  <div class="card" style="display:grid;gap:8px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <div class="label" style="margin:0;color:#e6edf3;font-weight:600;">⚡ 내 GPU로 연산 참여하기 (OS 보안 경고 없음 · 바탕화면 바로가기 자동 생성)</div>
+      <a href="https://github.com/setate/probe-diloco" target="_blank" style="font-size:12px;color:#58a6ff;text-decoration:none;">GitHub 저장소 →</a>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px;font-size:12px;">
+      <div style="background:#0b0f17;border:1px solid #243044;border-radius:8px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Windows (PowerShell): irm https://raw.githubusercontent.com/setate/probe-diloco/main/install.ps1 | iex</span>
+        <button onclick="navigator.clipboard.writeText('irm https://raw.githubusercontent.com/setate/probe-diloco/main/install.ps1 | iex');this.textContent='복사됨!'" style="background:#243044;color:#e6edf3;border:none;border-radius:6px;padding:4px 8px;cursor:pointer;flex-shrink:0;">복사</button>
+      </div>
+      <div style="background:#0b0f17;border:1px solid #243044;border-radius:8px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">macOS / Linux: curl -LsSf https://raw.githubusercontent.com/setate/probe-diloco/main/install.sh | sh</span>
+        <button onclick="navigator.clipboard.writeText('curl -LsSf https://raw.githubusercontent.com/setate/probe-diloco/main/install.sh | sh');this.textContent='복사됨!'" style="background:#243044;color:#e6edf3;border:none;border-radius:6px;padding:4px 8px;cursor:pointer;flex-shrink:0;">복사</button>
+      </div>
+    </div>
+  </div>
+
   <div class="stats">
     <div class="card"><div class="label">클러스터 합산 속도</div><div class="val mono" id="s-tps">0 tok/s</div><div class="sub" id="s-nodes">활성 노드 0대</div></div>
     <div class="card"><div class="label">누적 학습 토큰</div><div class="val mono" id="s-tok">0.000B</div><div class="sub" id="s-ver">마스터 버전 v0</div></div>

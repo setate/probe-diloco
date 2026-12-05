@@ -23,11 +23,20 @@
 
 ## 빠른 시작 (기여자용 데스크톱 앱)
 
-### 방법 1: GitHub Releases 다운로드 (권장)
-1. [Releases](../../releases)에서 본인 OS에 맞는 파일 다운로드:
-   - **macOS (Apple Silicon)**: `ProbeDiLoCo-macOS-arm64.zip`
-   - **Windows (NVIDIA GPU)**: `ProbeDiLoCo.exe`
-2. 실행 후 **코디네이터 주소**와 **참여 토큰** 입력 → 모드(`조용`/`균형`/`최대`) 선택 → **`연산 참여 시작`** 클릭!
+### 방법 1: 원클릭 1줄 설치 (권장 · OS 보안 경고 / 백신 오탐 0%)
+최초 1회만 복붙하면 **자동으로 최신 버전을 설치하고 바탕화면에 더블클릭 바로가기를 생성**한 뒤 앱 창을 바로 열어줍니다. (다음부터는 바탕화면 아이콘만 더블클릭하면 매번 자동 업데이트 후 실행됩니다!)
+
+- **Windows (PowerShell · NVIDIA GPU)**:
+  ```powershell
+  irm https://raw.githubusercontent.com/setate/probe-diloco/main/install.ps1 | iex
+  ```
+- **macOS (Apple Silicon) / Linux**:
+  ```bash
+  curl -LsSf https://raw.githubusercontent.com/setate/probe-diloco/main/install.sh | sh
+  ```
+
+### 방법 2: GitHub Releases 단독 실행파일
+[Releases](../../releases)에서 `ProbeDiLoCo-macOS-arm64.zip` 또는 `ProbeDiLoCo.exe` 다운로드 *(코드 서명 미적용이라 OS 경고가 뜰 수 있으므로 방법 1을 권장합니다.)*
 
 ### 방법 2: 소스에서 바로 실행
 - **macOS**: `launch_mac.command` 더블클릭
