@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,11 +21,7 @@ jobs:
         run: pip install pyinstaller
       - name: Build ProbeDiLoCo.app (macOS Apple Silicon)
         run: |
-          pyinstaller --noconfirm --windowed --name ProbeDiLoCo \
-            --add-data "shared:shared" \
-            --add-data "worker:worker" \
-            --add-data "app/desktop_app.py:app" \
-            app/launcher.py
+          pyinstaller --noconfirm --windowed --name ProbeDiLoCo --add-data "shared:shared" --add-data "worker:worker" --add-data "app/desktop_app.py:app" app/launcher.py
           cd dist && zip -r ProbeDiLoCo-macOS-arm64.zip ProbeDiLoCo.app
       - uses: actions/upload-artifact@v4
         with:
@@ -42,12 +38,8 @@ jobs:
       - name: Install PyInstaller
         run: pip install pyinstaller
       - name: Build ProbeDiLoCo.exe (Windows x64)
-        run: |
-          pyinstaller --noconfirm --onefile --name ProbeDiLoCo ^
-            --add-data "shared;shared" ^
-            --add-data "worker;worker" ^
-            --add-data "app/desktop_app.py;app" ^
-            app/launcher.py
+        shell: cmd
+        run: pyinstaller --noconfirm --onefile --name ProbeDiLoCo --add-data "shared;shared" --add-data "worker;worker" --add-data "app/desktop_app.py;app" app/launcher.py
       - uses: actions/upload-artifact@v4
         with:
           name: ProbeDiLoCo-Windows-x64
