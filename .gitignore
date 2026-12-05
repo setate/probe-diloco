@@ -11,4 +11,5 @@ logs/
 *.pt
 *.bin
 .env
+.test_token
 .DS_Store
