@@ -419,8 +419,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px;font-size:12px;">
       <div style="background:#0b0f17;border:1px solid #243044;border-radius:8px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-        <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Windows (PowerShell): irm https://raw.githubusercontent.com/setate/probe-diloco/main/install.ps1 | iex</span>
-        <button onclick="navigator.clipboard.writeText('irm https://raw.githubusercontent.com/setate/probe-diloco/main/install.ps1 | iex');this.textContent='복사됨!'" style="background:#243044;color:#e6edf3;border:none;border-radius:6px;padding:4px 8px;cursor:pointer;flex-shrink:0;">복사</button>
+        <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Windows (CMD/PowerShell): powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/setate/probe-diloco/main/install.ps1 | iex"</span>
+        <button onclick="navigator.clipboard.writeText('powershell -ExecutionPolicy Bypass -Command &quot;irm https://raw.githubusercontent.com/setate/probe-diloco/main/install.ps1 | iex&quot;');this.textContent='복사됨!'" style="background:#243044;color:#e6edf3;border:none;border-radius:6px;padding:4px 8px;cursor:pointer;flex-shrink:0;">복사</button>
       </div>
       <div style="background:#0b0f17;border:1px solid #243044;border-radius:8px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">macOS / Linux: curl -LsSf https://raw.githubusercontent.com/setate/probe-diloco/main/install.sh | sh</span>

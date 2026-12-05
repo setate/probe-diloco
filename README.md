@@ -26,9 +26,9 @@
 ### 방법 1: 원클릭 1줄 설치 (권장 · OS 보안 경고 / 백신 오탐 0%)
 최초 1회만 복붙하면 **자동으로 최신 버전을 설치하고 바탕화면에 더블클릭 바로가기를 생성**한 뒤 앱 창을 바로 열어줍니다. (다음부터는 바탕화면 아이콘만 더블클릭하면 매번 자동 업데이트 후 실행됩니다!)
 
-- **Windows (PowerShell · NVIDIA GPU)**:
-  ```powershell
-  irm https://raw.githubusercontent.com/setate/probe-diloco/main/install.ps1 | iex
+- **Windows (CMD / PowerShell 어디서나 · NVIDIA GPU)**:
+  ```cmd
+  powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/setate/probe-diloco/main/install.ps1 | iex"
   ```
 - **macOS (Apple Silicon) / Linux**:
   ```bash
