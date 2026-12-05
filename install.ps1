@@ -35,24 +35,48 @@ if (($localVer -ne $tag) -or (-not (Test-Path (Join-Path $CodeDir "app\desktop_a
     Write-Host "[ProbeDiLoCo] Installed $tag!" -ForegroundColor Green
 }
 
-$uvCmd = Get-Command uv -ErrorAction SilentlyContinue
-$uvBin = if ($uvCmd) { $uvCmd.Source } else { "" }
-if (-not $uvBin) {
-    $cand = Join-Path $env:USERPROFILE ".local\bin\uv.exe"
-    if (Test-Path $cand) { $uvBin = $cand }
-}
-if (-not $uvBin) {
-    Write-Host "[ProbeDiLoCo] Installing uv..." -ForegroundColor Cyan
-    Invoke-RestMethod "https://astral.sh/uv/install.ps1" | Invoke-Expression
-    $uvBin = Join-Path $env:USERPROFILE ".local\bin\uv.exe"
+function Find-SignedPython {
+    $candidates = @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\python.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\python.exe"),
+        "C:\Program Files\Python312\python.exe",
+        "C:\Program Files\Python311\python.exe"
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path $c) { return $c }
+    }
+    foreach ($cmdName in @("python3.12", "python3.11", "python")) {
+        $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
+        if ($cmd -and ($cmd.Source -notlike "*WindowsApps*")) {
+            try {
+                $ver = & $cmd.Source -c "import sys; print(sys.version_info[:2] >= (3,10) and sys.version_info[:2] <= (3,12))" 2>$null
+                if ($ver -eq "True") { return $cmd.Source }
+            } catch {}
+        }
+    }
+    return ""
 }
 
-$readyMarker = Join-Path $BaseDir "runtime_ready_v1"
+$SysPy = Find-SignedPython
+if (-not $SysPy) {
+    Write-Host "[ProbeDiLoCo] Installing official signed Python 3.12 via winget (Smart App Control safe)..." -ForegroundColor Cyan
+    winget install -e --id Python.Python.3.12 --scope user --accept-source-agreements --accept-package-agreements
+    $SysPy = Find-SignedPython
+}
+if (-not $SysPy) {
+    throw "Could not find signed Python 3.10-3.12. Please install Python 3.12 from https://www.python.org/downloads/ and re-run."
+}
+Write-Host "[ProbeDiLoCo] Using signed Python: $SysPy" -ForegroundColor Green
+
+$readyMarker = Join-Path $BaseDir "runtime_ready_v2"
 if ((-not (Test-Path $PyExe)) -or (-not (Test-Path $readyMarker))) {
-    Write-Host "[ProbeDiLoCo] Installing Python 3.12 + PyTorch CUDA runtime (first time only, ~1-2 min)..." -ForegroundColor Cyan
-    & $uvBin venv $VenvDir --python 3.12
-    & $uvBin pip install --python $PyExe torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
-    & $uvBin pip install --python $PyExe fastapi uvicorn httpx numpy pywebview
+    if (Test-Path $VenvDir) { Remove-Item -Recurse -Force $VenvDir }
+    Write-Host "[ProbeDiLoCo] Creating venv with signed Python..." -ForegroundColor Cyan
+    & $SysPy -m venv $VenvDir
+    Write-Host "[ProbeDiLoCo] Installing PyTorch CUDA + dependencies (first time only, ~1-2 min)..." -ForegroundColor Cyan
+    & $PyExe -m pip install --upgrade pip
+    & $PyExe -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+    & $PyExe -m pip install fastapi uvicorn httpx numpy pywebview
     Set-Content -Path $readyMarker -Value "ok" -Encoding ASCII
 }
 
@@ -61,7 +85,7 @@ try {
     $ws = New-Object -ComObject WScript.Shell
     $sc = $ws.CreateShortcut((Join-Path $desktop "ProbeDiLoCo.lnk"))
     $sc.TargetPath = $PyExe
-    $sc.Arguments = '"' + (Join-Path $CodeDir "app\launcher.py") + '"'
+    $sc.Arguments = '"' + (Join-Path $CodeDir "app\desktop_app.py") + '"'
     $sc.WorkingDirectory = $CodeDir
     $sc.WindowStyle = 7
     $sc.Save()
