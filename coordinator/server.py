@@ -610,6 +610,16 @@ def create_app(state: CoordinatorState) -> FastAPI:
     def dashboard():
         return DASHBOARD_HTML
 
+    @app.get('/install.ps1')
+    def serve_install_ps1():
+        p = Path(__file__).resolve().parent.parent / 'install.ps1'
+        return Response(content=p.read_bytes(), media_type='text/plain; charset=ascii')
+
+    @app.get('/install.sh')
+    def serve_install_sh():
+        p = Path(__file__).resolve().parent.parent / 'install.sh'
+        return Response(content=p.read_bytes(), media_type='text/plain; charset=utf-8')
+
     @app.get('/api/status')
     def api_status():
         with state.lock:

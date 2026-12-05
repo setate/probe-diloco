@@ -509,13 +509,33 @@ def main():
     url = f'http://127.0.0.1:{port}'
 
     try:
+        if platform.system() == 'Windows':
+            raise ImportError('Use native Edge app window on Windows for Smart App Control compatibility')
         import webview
         win = webview.create_window('ProbeDiLoCo Contributor', url, width=900, height=580, resizable=True)
         webview.start()
         ctrl.stop_worker()
     except Exception:
-        print(f'[ProbeDiLoCo App] Opening local control panel in browser: {url}', flush=True)
-        webbrowser.open(url)
+        opened = False
+        if platform.system() == 'Windows':
+            import shutil, subprocess
+            for exe in (
+                shutil.which('msedge'),
+                r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+                r'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
+                shutil.which('chrome'),
+                r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+            ):
+                if exe and os.path.isfile(exe):
+                    try:
+                        subprocess.Popen([exe, f'--app={url}', '--window-size=920,640'])
+                        opened = True
+                        break
+                    except Exception:
+                        pass
+        if not opened:
+            print(f'[ProbeDiLoCo App] Opening local control panel in browser: {url}', flush=True)
+            webbrowser.open(url)
         try:
             while True:
                 time.sleep(1)

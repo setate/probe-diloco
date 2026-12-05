@@ -2,7 +2,7 @@
 ProbeDiLoCo Version & Compatibility Helpers
 """
 
-APP_VERSION = '0.2.2'
+APP_VERSION = '0.2.3'
 MIN_SUPPORTED_VERSION = '0.2.0'
 GITHUB_REPO = 'setate/probe-diloco'
 RELEASES_API = f'https://api.github.com/repos/{GITHUB_REPO}/releases/latest'
