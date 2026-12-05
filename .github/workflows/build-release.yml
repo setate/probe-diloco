@@ -1,0 +1,67 @@
+name: Build macOS & Windows Contributor App
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+      - name: Build ProbeDiLoCo.app (macOS Apple Silicon)
+        run: |
+          pyinstaller --noconfirm --windowed --name ProbeDiLoCo \
+            --add-data "shared:shared" \
+            --add-data "worker:worker" \
+            --add-data "app/desktop_app.py:app" \
+            app/launcher.py
+          cd dist && zip -r ProbeDiLoCo-macOS-arm64.zip ProbeDiLoCo.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProbeDiLoCo-macOS-arm64
+          path: dist/ProbeDiLoCo-macOS-arm64.zip
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+      - name: Build ProbeDiLoCo.exe (Windows x64)
+        run: |
+          pyinstaller --noconfirm --onefile --name ProbeDiLoCo ^
+            --add-data "shared;shared" ^
+            --add-data "worker;worker" ^
+            --add-data "app/desktop_app.py;app" ^
+            app/launcher.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProbeDiLoCo-Windows-x64
+          path: dist/ProbeDiLoCo.exe
+
+  release:
+    needs: [build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*

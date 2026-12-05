@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+backup/
+checkpoints/
+uploads/
+logs/
+*.pt
+*.bin
+.env
+.DS_Store
