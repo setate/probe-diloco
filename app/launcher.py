@@ -1,20 +1,78 @@
 """
-Lightweight Standalone Launcher for PyInstaller (.app on macOS / .exe on Windows).
-Keeps the downloadable installer tiny (~15-25 MB) by bootstrapping an isolated
-Python 3.12 + PyTorch (CUDA on Windows NVIDIA / MPS on macOS Apple Silicon) runtime
-into ~/.probe-diloco/runtime on first launch, then opening the native Desktop App.
+Lightweight Auto-Updating Standalone Launcher for PyInstaller (.app on macOS / .exe on Windows).
+
+On every launch:
+  1. Checks GitHub Releases (setate/probe-diloco) for the latest release tag.
+  2. If a newer version exists than ~/.probe-diloco/app_code/VERSION, automatically
+     downloads the release zipball, atomically extracts it, and runs the updated app!
+  3. Bootstraps an isolated Python 3.12 + PyTorch (CUDA on Windows / MPS on macOS) runtime
+     into ~/.probe-diloco/runtime on first launch only.
 """
 
+import io
+import json
 import os
 import platform
 import shutil
 import subprocess
 import sys
+import urllib.request
+import zipfile
 from pathlib import Path
 
 RUNTIME_DIR = Path.home() / '.probe-diloco'
 VENV_DIR = RUNTIME_DIR / 'runtime'
+CODE_DIR = RUNTIME_DIR / 'app_code'
+VER_FILE = CODE_DIR / 'VERSION'
 APP_SRC = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent.parent))
+
+RELEASES_API = 'https://api.github.com/repos/setate/probe-diloco/releases/latest'
+
+
+def _parse_ver(v: str) -> tuple[int, ...]:
+    v = (v or '0.0.0').strip().lstrip('vV')
+    parts = [''.join(c for c in seg if c.isdigit()) for seg in v.split('.')]
+    nums = [int(p) if p else 0 for p in parts]
+    while len(nums) < 3:
+        nums.append(0)
+    return tuple(nums[:3])
+
+
+def self_update_code() -> Path:
+    """Pull latest release source from GitHub into ~/.probe-diloco/app_code if newer."""
+    local_ver = VER_FILE.read_text(encoding='utf-8').strip() if VER_FILE.exists() else '0.0.0'
+    try:
+        req = urllib.request.Request(RELEASES_API, headers={'User-Agent': 'ProbeDiLoCo-Launcher'})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            info = json.loads(resp.read().decode('utf-8'))
+        latest_tag = str(info.get('tag_name', '')).strip()
+        zip_url = info.get('zipball_url')
+        if latest_tag and zip_url and _parse_ver(latest_tag) > _parse_ver(local_ver):
+            print(f'[Auto-Update] 새 버전 발견: {local_ver} -> {latest_tag} 다운로드 중...', flush=True)
+            zreq = urllib.request.Request(zip_url, headers={'User-Agent': 'ProbeDiLoCo-Launcher'})
+            with urllib.request.urlopen(zreq, timeout=30) as zresp:
+                zdata = zresp.read()
+            tmp_dir = RUNTIME_DIR / 'app_code_tmp'
+            if tmp_dir.exists():
+                shutil.rmtree(tmp_dir)
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
+                zf.extractall(tmp_dir)
+            roots = [p for p in tmp_dir.iterdir() if p.is_dir()]
+            if roots:
+                extracted_root = roots[0]
+                if CODE_DIR.exists():
+                    shutil.rmtree(CODE_DIR)
+                shutil.move(str(extracted_root), str(CODE_DIR))
+                VER_FILE.write_text(latest_tag, encoding='utf-8')
+                print(f'[Auto-Update] {latest_tag} 업데이트 완료!', flush=True)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+    except Exception as e:
+        print(f'[Auto-Update] 업데이트 확인 건너뜀 ({e})', flush=True)
+
+    if (CODE_DIR / 'app' / 'desktop_app.py').exists():
+        return CODE_DIR
+    return APP_SRC
 
 
 def find_uv() -> str | None:
@@ -59,13 +117,11 @@ def ensure_runtime() -> Path:
     subprocess.check_call([uv, 'venv', str(VENV_DIR), '--python', '3.12'])
 
     if is_win or platform.system() == 'Linux':
-        # Install CUDA-enabled PyTorch (cu124 supports SM70 V100 through SM90+)
         subprocess.check_call([
             uv, 'pip', 'install', '--python', str(py_exe),
             'torch==2.6.0', '--index-url', 'https://download.pytorch.org/whl/cu124',
         ])
     else:
-        # macOS Apple Silicon (Metal / MPS built in)
         subprocess.check_call([uv, 'pip', 'install', '--python', str(py_exe), 'torch'])
 
     subprocess.check_call([
@@ -77,12 +133,12 @@ def ensure_runtime() -> Path:
 
 
 def main():
+    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+    src_root = self_update_code()
     py_exe = ensure_runtime()
-    desktop_script = APP_SRC / 'app' / 'desktop_app.py'
-    if not desktop_script.exists():
-        desktop_script = Path(__file__).resolve().parent / 'desktop_app.py'
+    desktop_script = src_root / 'app' / 'desktop_app.py'
     env = os.environ.copy()
-    env['PYTHONPATH'] = str(desktop_script.parent.parent)
+    env['PYTHONPATH'] = str(src_root)
     subprocess.check_call([str(py_exe), str(desktop_script)], env=env)
 
 

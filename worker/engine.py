@@ -33,6 +33,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from shared.model import ModelConfig, ProbeLLM
 from shared.protocol import UPLOAD_CHUNK_BYTES, deserialize_state, pack_delta
+from shared.version import APP_VERSION
 from worker.gpu_guard import GPUGuard, GuardPolicy, apply_preset, detect_hardware
 
 
@@ -96,7 +97,9 @@ class DiLoCoWorker:
         self.active_ckpt_mode = 'none'
         self.round_progress = 0.0  # 0.0 ~ 1.0
 
-        self._headers = {'Authorization': f'Bearer {self.token}'} if self.token else {}
+        self._headers = {'X-Client-Version': APP_VERSION}
+        if self.token:
+            self._headers['Authorization'] = f'Bearer {self.token}'
         self._client = httpx.Client(base_url=self.server_url, headers=self._headers, timeout=httpx.Timeout(120.0, connect=15.0))
 
     def log(self, msg: str):
@@ -406,8 +409,15 @@ class DiLoCoWorker:
                     'vram_gb': self.hw['vram_gb'],
                     'mode': self.policy.mode,
                     'est_tps': est_tps,
+                    'app_version': APP_VERSION,
                 },
             )
+            if r.status_code == 426:
+                detail = r.json().get('detail', '업데이트가 필요합니다.')
+                self.state_str = 'upgrade_required'
+                self.status_msg = f'업데이트 필요 (현재 v{APP_VERSION})'
+                self.log(f'[버전 차단 426] {detail}')
+                return
             r.raise_for_status()
             self.log(f'코디네이터 연결 성공 ({self.server_url})')
 
@@ -482,6 +492,20 @@ class DiLoCoWorker:
 
                 except InterruptedError:
                     break
+                except httpx.HTTPStatusError as e:
+                    if e.response.status_code == 426:
+                        self._release_active_lease()
+                        self.state_str = 'upgrade_required'
+                        self.status_msg = f'구버전 차단됨 (현재 v{APP_VERSION} -> 업데이트 필요)'
+                        self.log(f'[버전 차단 426] {e.response.text}')
+                        break
+                    self._release_active_lease()
+                    self.state_str = 'reconnecting'
+                    self.current_tps = 0.0
+                    self.status_msg = f'재접속 대기 중 (HTTP {e.response.status_code})'
+                    self.log(f'[오류] {e} -> 10초 후 재시도')
+                    if self.stop_event.wait(10.0):
+                        break
                 except Exception as e:
                     self._release_active_lease()
                     self.state_str = 'reconnecting'

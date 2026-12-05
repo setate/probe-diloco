@@ -37,6 +37,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from shared.model import ModelConfig, ProbeLLM
 from shared.protocol import serialize_state_fp16, unpack_delta
+from shared.version import APP_VERSION, MIN_SUPPORTED_VERSION, RELEASES_PAGE, is_version_allowed
 
 
 # ---------------------------------------------------------------------------
@@ -95,9 +96,11 @@ class CoordinatorState:
         outer_momentum: float = 0.9,
         max_staleness: int = 8,
         reference_chunk_tokens: int = 4_000_000,
+        min_version: str = MIN_SUPPORTED_VERSION,
     ):
         self.lock = threading.RLock()
         self.token = token
+        self.min_version = min_version
         self.work_dir = work_dir
         self.backup_dir = backup_dir
         self.ckpt_dir = work_dir / 'checkpoints'
@@ -514,6 +517,7 @@ class RegisterReq(BaseModel):
     vram_gb: float
     mode: str = 'balanced'
     est_tps: float = 5000.0
+    app_version: str = '0.0.0'
 
 
 class HeartbeatReq(BaseModel):
@@ -560,6 +564,22 @@ def create_app(state: CoordinatorState) -> FastAPI:
         if not secrets.compare_digest(got, state.token):
             raise HTTPException(status_code=403, detail='Invalid token')
 
+    def check_version(client_ver: Optional[str]):
+        ver = (client_ver or '0.0.0').strip()
+        if not is_version_allowed(ver, state.min_version):
+            raise HTTPException(
+                status_code=426,
+                detail=f'구버전 앱(v{ver})은 기여할 수 없습니다. 최소 v{state.min_version} 이상으로 업데이트해 주세요. ({RELEASES_PAGE})',
+            )
+
+    @app.get('/api/version')
+    def api_version():
+        return {
+            'server_version': APP_VERSION,
+            'min_version': state.min_version,
+            'release_url': RELEASES_PAGE,
+        }
+
     @app.on_event('startup')
     async def _reaper_loop():
         async def loop():
@@ -595,8 +615,14 @@ def create_app(state: CoordinatorState) -> FastAPI:
             }
 
     @app.post('/api/worker/register')
-    def register_worker(req: RegisterReq, authorization: Optional[str] = Header(None)):
+    def register_worker(
+        req: RegisterReq,
+        authorization: Optional[str] = Header(None),
+        x_client_version: Optional[str] = Header(None),
+    ):
         check_auth(authorization)
+        ver = req.app_version if req.app_version != '0.0.0' else (x_client_version or '0.0.0')
+        check_version(ver)
         with state.lock:
             prev = state.workers.get(req.worker_id, {})
             state.workers[req.worker_id] = {
@@ -605,6 +631,7 @@ def create_app(state: CoordinatorState) -> FastAPI:
                 'device': req.device,
                 'vram_gb': round(req.vram_gb, 1),
                 'mode': req.mode,
+                'app_version': ver,
                 'est_tps': req.est_tps,
                 'tps': 0.0,
                 'temp_c': 0.0,
@@ -616,7 +643,7 @@ def create_app(state: CoordinatorState) -> FastAPI:
                 'merges': prev.get('merges', 0),
                 'last_seen': time.time(),
             }
-            return {'ok': True, 'version': state.version, 'config': state.cfg.to_dict()}
+            return {'ok': True, 'version': state.version, 'min_version': state.min_version, 'config': state.cfg.to_dict()}
 
     @app.post('/api/worker/heartbeat')
     def worker_heartbeat(req: HeartbeatReq, authorization: Optional[str] = Header(None)):
@@ -664,8 +691,13 @@ def create_app(state: CoordinatorState) -> FastAPI:
         )
 
     @app.post('/api/lease/acquire')
-    def acquire_lease(req: LeaseReq, authorization: Optional[str] = Header(None)):
+    def acquire_lease(
+        req: LeaseReq,
+        authorization: Optional[str] = Header(None),
+        x_client_version: Optional[str] = Header(None),
+    ):
         check_auth(authorization)
+        check_version(x_client_version)
         return state.acquire_lease(req.worker_id, req.target_seconds)
 
     @app.get('/api/data/chunk/{lease_id}')
@@ -694,8 +726,13 @@ def create_app(state: CoordinatorState) -> FastAPI:
         return {'ok': True}
 
     @app.post('/api/delta/init')
-    def delta_init(req: DeltaInitReq, authorization: Optional[str] = Header(None)):
+    def delta_init(
+        req: DeltaInitReq,
+        authorization: Optional[str] = Header(None),
+        x_client_version: Optional[str] = Header(None),
+    ):
         check_auth(authorization)
+        check_version(x_client_version)
         if req.total_bytes > 1024 * 1024 * 1024:
             raise HTTPException(status_code=413, detail='Delta too large')
         uid = uuid.uuid4().hex
@@ -765,11 +802,12 @@ def main():
     parser = argparse.ArgumentParser(description='ProbeDiLoCo Coordinator Server')
     parser.add_argument('--host', default='0.0.0.0')
     parser.add_argument('--port', type=int, default=8800)
-    parser.add_argument('--data-dir', type=Path, default=Path('/mnt/strata-ssd/llm-200m/data'))
-    parser.add_argument('--work-dir', type=Path, default=Path('/mnt/strata-ssd/probe-diloco'))
-    parser.add_argument('--backup-dir', type=Path, default=Path('/home/probe/llm/probe-diloco/backup'))
+    parser.add_argument('--data-dir', type=Path, default=Path('./data'))
+    parser.add_argument('--work-dir', type=Path, default=Path('./work'))
+    parser.add_argument('--backup-dir', type=Path, default=None)
     parser.add_argument('--init-ckpt', type=Path, default=None)
     parser.add_argument('--token', type=str, default=os.environ.get('DILOCO_TOKEN', ''))
+    parser.add_argument('--min-version', type=str, default=os.environ.get('DILOCO_MIN_VERSION', MIN_SUPPORTED_VERSION))
     parser.add_argument('--small-test', action='store_true', help='Use tiny 12M test config for fast end-to-end verification')
     args = parser.parse_args()
 
@@ -790,6 +828,7 @@ def main():
         token=args.token,
         init_ckpt=args.init_ckpt,
         cfg=cfg,
+        min_version=args.min_version,
     )
     app = create_app(state)
     print(f'[Coordinator] Listening on http://{args.host}:{args.port} (Dashboard: public read-only)', flush=True)

@@ -24,12 +24,13 @@ from typing import Optional
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+import httpx
 import uvicorn
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
+from shared.version import APP_VERSION, RELEASES_API, RELEASES_PAGE, is_version_allowed, parse_version
 from worker.engine import DiLoCoWorker
 from worker.gpu_guard import GuardPolicy, apply_preset, detect_hardware
 
@@ -70,7 +71,58 @@ class AppController:
         self.worker: Optional[DiLoCoWorker] = None
         self.thread: Optional[threading.Thread] = None
         self.logs: deque[str] = deque(maxlen=150)
-        self._append_log(f"감지된 GPU: {self.hw['name']} ({self.hw['backend'].upper()}, {self.hw['vram_gb']} GB)")
+        self.update_info = {
+            'app_version': APP_VERSION,
+            'latest_version': APP_VERSION,
+            'min_version': APP_VERSION,
+            'update_available': False,
+            'update_required': False,
+            'release_url': RELEASES_PAGE,
+        }
+        self._append_log(f"ProbeDiLoCo v{APP_VERSION} | GPU: {self.hw['name']} ({self.hw['backend'].upper()}, {self.hw['vram_gb']} GB)")
+        threading.Thread(target=self.check_updates, daemon=True).start()
+
+    def check_updates(self, server_url: Optional[str] = None):
+        latest = APP_VERSION
+        min_ver = APP_VERSION
+        rel_url = RELEASES_PAGE
+        # 1. Check GitHub Releases
+        try:
+            r = httpx.get(RELEASES_API, headers={'User-Agent': 'ProbeDiLoCo-App'}, timeout=5.0)
+            if r.status_code == 200:
+                tag = str(r.json().get('tag_name', '')).strip().lstrip('vV')
+                if tag:
+                    latest = tag
+        except Exception:
+            pass
+        # 2. Check Coordinator min_version
+        surl = (server_url or self.cfg.get('server_url') or '').strip().rstrip('/')
+        if surl:
+            try:
+                r = httpx.get(f'{surl}/api/version', timeout=4.0)
+                if r.status_code == 200:
+                    d = r.json()
+                    min_ver = str(d.get('min_version', min_ver)).lstrip('vV')
+                    rel_url = d.get('release_url', rel_url)
+            except Exception:
+                pass
+
+        upd_avail = parse_version(latest) > parse_version(APP_VERSION)
+        upd_req = not is_version_allowed(APP_VERSION, min_ver)
+        with self.lock:
+            self.update_info = {
+                'app_version': APP_VERSION,
+                'latest_version': latest,
+                'min_version': min_ver,
+                'update_available': upd_avail,
+                'update_required': upd_req,
+                'release_url': rel_url,
+            }
+        if upd_req:
+            self._append_log(f'[업데이트 필수] 현재 v{APP_VERSION} < 서버 최소 v{min_ver} -> 업데이트 전까지 기여 차단됨')
+        elif upd_avail:
+            self._append_log(f'[새 버전 알림] v{latest} 출시됨 (앱 재시작 시 자동 업데이트)')
+        return self.update_info
 
     def _append_log(self, line: str):
         self.logs.append(line)
@@ -82,6 +134,10 @@ class AppController:
 
             self.cfg.update(req)
             save_config(self.cfg)
+
+            uinfo = self.check_updates(self.cfg.get('server_url'))
+            if uinfo.get('update_required'):
+                return {'ok': False, 'error': f"구버전(v{APP_VERSION})은 기여할 수 없습니다. 최소 v{uinfo['min_version']} 이상으로 업데이트해 주세요."}
 
             policy = GuardPolicy()
             apply_preset(policy, self.cfg['mode'])
@@ -169,6 +225,7 @@ class AppController:
                 'running': running,
                 'os': platform.system(),
                 'config': self.cfg,
+                'update': self.update_info,
                 'status': status,
                 'logs': list(self.logs)[-60:],
             }
@@ -218,8 +275,12 @@ APP_HTML = """<!DOCTYPE html>
 <body>
 <div class="wrap">
   <div class="top">
-    <div class="brand">⚡ ProbeDiLoCo Contributor</div>
+    <div class="brand">⚡ ProbeDiLoCo Contributor <span class="pill" id="ver-pill">v0.2.0</span></div>
     <span class="pill" id="gpu-pill">GPU 감지 중...</span>
+  </div>
+  <div id="upd-banner" style="display:none; background:rgba(248,113,113,.14); border:1px solid rgba(248,113,113,.45); border-radius:10px; padding:10px 14px; align-items:center; justify-content:space-between; gap:10px;">
+    <span id="upd-msg" style="font-weight:600; color:#fecaca;"></span>
+    <a id="upd-link" href="#" target="_blank" style="background:#ef4444; color:#fff; text-decoration:none; padding:6px 12px; border-radius:7px; font-weight:700; font-size:12px;">최신 버전 받기</a>
   </div>
 
   <div class="grid2">
@@ -361,7 +422,19 @@ async function poll() {
     document.getElementById('v-pct').textContent = pct + '%';
     document.getElementById('v-bar').style.width = pct + '%';
 
-    document.getElementById('btn-start').disabled = d.running;
+    const u = d.update || {};
+    document.getElementById('ver-pill').textContent = 'v' + (u.app_version || '0.2.0');
+    const ub = document.getElementById('upd-banner');
+    if (u.update_required || u.update_available) {
+      ub.style.display = 'flex';
+      document.getElementById('upd-link').href = u.release_url || '#';
+      document.getElementById('upd-msg').textContent = u.update_required
+        ? `⛔ 구버전(v${u.app_version})은 기여가 차단되었습니다. 최소 v${u.min_version} 이상으로 업데이트(또는 앱 재시작)해 주세요.`
+        : `✨ 새 버전(v${u.latest_version})이 있습니다! 앱을 재시작하면 자동 업데이트됩니다.`;
+    } else {
+      ub.style.display = 'none';
+    }
+    document.getElementById('btn-start').disabled = d.running || !!u.update_required;
     document.getElementById('btn-pause').disabled = !d.running;
     document.getElementById('btn-pause').textContent = s.paused ? '재개' : '일시정지';
     document.getElementById('btn-stop').disabled = !d.running;
