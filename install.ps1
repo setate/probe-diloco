@@ -3,10 +3,9 @@ $ErrorActionPreference = "Stop"
 
 $BaseDir = "C:\Users\Public\ProbeDiLoCo"
 $CodeDir = Join-Path $BaseDir "app_code"
-$PyDir   = Join-Path $BaseDir "py312"
-$VenvDir = Join-Path $BaseDir "runtime"
+$PyDir   = Join-Path $BaseDir "python_embed"
 $VerFile = Join-Path $CodeDir "VERSION"
-$PyExe   = Join-Path $VenvDir "Scripts\python.exe"
+$PyExe   = Join-Path $PyDir "python.exe"
 $ApiUrl  = "https://api.github.com/repos/setate/probe-diloco/releases/latest"
 
 New-Item -ItemType Directory -Force -Path $BaseDir | Out-Null
@@ -36,49 +35,30 @@ if (($localVer -ne $tag) -or (-not (Test-Path (Join-Path $CodeDir "app\desktop_a
     Write-Host "[ProbeDiLoCo] Installed $tag!" -ForegroundColor Green
 }
 
-function Find-SignedPython {
-    $candidates = @(
-        (Join-Path $PyDir "python.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\python.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\python.exe"),
-        "C:\Program Files\Python312\python.exe",
-        "C:\Program Files\Python311\python.exe"
-    )
-    foreach ($c in $candidates) {
-        if (Test-Path $c) {
-            try {
-                $ok = & $c -c "import sys; print(sys.version_info[:2] == (3,12) or sys.version_info[:2] == (3,11))" 2>$null
-                if ($ok -eq "True") { return $c }
-            } catch {}
-        }
-    }
-    return ""
-}
-
-$SysPy = Find-SignedPython
-if (-not $SysPy) {
-    Write-Host "[ProbeDiLoCo] Downloading official PSF-signed Python 3.12.8..." -ForegroundColor Cyan
-    $pyInst = Join-Path $BaseDir "python-3.12.8-amd64.exe"
-    Invoke-WebRequest -UseBasicParsing -Uri "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe" -OutFile $pyInst
-    Write-Host "[ProbeDiLoCo] Installing signed Python 3.12.8 into $PyDir (~30s)..." -ForegroundColor Cyan
-    Start-Process -FilePath $pyInst -ArgumentList "/quiet", "InstallAllUsers=0", "PrependPath=0", "Include_test=0", "Include_doc=0", "TargetDir=$PyDir" -Wait
-    Remove-Item -Force $pyInst -ErrorAction SilentlyContinue
-    $SysPy = Find-SignedPython
-}
-if (-not $SysPy) {
-    throw "Failed to install official Python 3.12.8"
-}
-Write-Host "[ProbeDiLoCo] Using official signed Python: $SysPy" -ForegroundColor Green
-
-$readyMarker = Join-Path $BaseDir "runtime_ready_v3"
+$readyMarker = Join-Path $BaseDir "runtime_ready_v4"
 if ((-not (Test-Path $PyExe)) -or (-not (Test-Path $readyMarker))) {
-    if (Test-Path $VenvDir) { Remove-Item -Recurse -Force $VenvDir }
-    Write-Host "[ProbeDiLoCo] Creating venv in pure-ASCII path $VenvDir..." -ForegroundColor Cyan
-    & $SysPy -m venv $VenvDir
+    if (Test-Path $PyDir) { Remove-Item -Recurse -Force $PyDir }
+    New-Item -ItemType Directory -Force -Path $PyDir | Out-Null
+
+    Write-Host "[ProbeDiLoCo] Downloading official PSF-signed Python 3.12.8 Embeddable ZIP (11 MB)..." -ForegroundColor Cyan
+    $pyZip = Join-Path $BaseDir "python-3.12.8-embed-amd64.zip"
+    Invoke-WebRequest -UseBasicParsing -Uri "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip" -OutFile $pyZip
+    Expand-Archive -Path $pyZip -DestinationPath $PyDir -Force
+    Remove-Item -Force $pyZip -ErrorAction SilentlyContinue
+
+    $pthFile = Join-Path $PyDir "python312._pth"
+    $pthContent = "python312.zip`r`n.`r`nLib\site-packages`r`n..\app_code`r`nimport site`r`n"
+    [System.IO.File]::WriteAllText($pthFile, $pthContent, [System.Text.Encoding]::ASCII)
+
+    Write-Host "[ProbeDiLoCo] Installing pip..." -ForegroundColor Cyan
+    $getPip = Join-Path $BaseDir "get-pip.py"
+    Invoke-WebRequest -UseBasicParsing -Uri "https://bootstrap.pypa.io/get-pip.py" -OutFile $getPip
+    & $PyExe $getPip --no-warn-script-location
+    Remove-Item -Force $getPip -ErrorAction SilentlyContinue
+
     Write-Host "[ProbeDiLoCo] Installing PyTorch CUDA 12.4 + API packages (~1-2 min)..." -ForegroundColor Cyan
-    & $PyExe -m pip install --no-cache-dir --upgrade pip
-    & $PyExe -m pip install --no-cache-dir torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
-    & $PyExe -m pip install --no-cache-dir fastapi uvicorn httpx numpy
+    & $PyExe -m pip install --no-cache-dir --no-warn-script-location torch==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+    & $PyExe -m pip install --no-cache-dir --no-warn-script-location fastapi uvicorn httpx numpy
     Set-Content -Path $readyMarker -Value "ok" -Encoding ASCII
 }
 
