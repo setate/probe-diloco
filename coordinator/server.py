@@ -490,7 +490,7 @@ async function poll() {
         <div class="wtop"><strong>${w.name}</strong><span class="badge ${cls}">${st}</span></div>
         <div class="kv"><span>장치</span><span>${w.device} (${w.vram_gb}GB)</span></div>
         <div class="kv"><span>모드 / 속도</span><span>${w.mode} · ${Math.round(w.tps).toLocaleString()} tok/s</span></div>
-        <div class="kv"><span>온도 / VRAM</span><span>${w.temp_c || '-'}℃ · ${w.vram_used_gb || '-'}GB</span></div>
+        <div class="kv"><span>GPU 사용률 / VRAM</span><span>${w.gpu_util_pct ?? 0}% · ${w.vram_used_gb || 0}GB${w.temp_c ? ` · ${w.temp_c}℃` : ''}</span></div>
         <div class="kv"><span>누적 기여</span><span>${(w.tokens_contributed/1e6).toFixed(1)}M tok (${w.merges}회)</span></div>
       </div>`;
     }).join('') : '<div class="sub">아직 접속한 워커가 없습니다. 앱에서 참여를 시작해 보세요!</div>';
@@ -526,6 +526,7 @@ class HeartbeatReq(BaseModel):
     tps: float = 0.0
     temp_c: float = 0.0
     power_w: float = 0.0
+    gpu_util_pct: float = 0.0
     vram_used_gb: float = 0.0
     mode: str = 'balanced'
     state: str = 'training'
@@ -658,6 +659,7 @@ def create_app(state: CoordinatorState) -> FastAPI:
             w['tps'] = req.tps
             w['temp_c'] = round(req.temp_c, 1)
             w['power_w'] = round(req.power_w, 1)
+            w['gpu_util_pct'] = round(req.gpu_util_pct, 1)
             w['vram_used_gb'] = round(req.vram_used_gb, 2)
             w['mode'] = req.mode
             w['state'] = req.state

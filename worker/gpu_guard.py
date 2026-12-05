@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import ctypes
 import os
 import platform
+import re
 import subprocess
 import time
 from typing import Optional
@@ -148,6 +149,7 @@ class GPUGuard:
         self._last_poll = 0.0
         self.temp_c = 0.0
         self.power_w = 0.0
+        self.gpu_util_pct = 0.0
         self.vram_used_gb = 0.0
         self.other_vram_mb = 0
         self.on_battery = False
@@ -192,7 +194,7 @@ class GPUGuard:
 
     def poll(self, force: bool = False):
         now = time.time()
-        if not force and (now - self._last_poll) < 4.0:
+        if not force and (now - self._last_poll) < 2.0:
             return
         self._last_poll = now
         self.on_battery = is_on_battery()
@@ -204,13 +206,14 @@ class GPUGuard:
                 pass
             try:
                 out = subprocess.check_output(
-                    ['nvidia-smi', '-i', '0', '--query-gpu=temperature.gpu,power.draw', '--format=csv,noheader,nounits'],
+                    ['nvidia-smi', '-i', '0', '--query-gpu=temperature.gpu,power.draw,utilization.gpu', '--format=csv,noheader,nounits'],
                     text=True,
                     timeout=3,
                 ).strip()
-                t_s, p_s = [x.strip() for x in out.split(',')]
+                t_s, p_s, u_s = [x.strip() for x in out.split(',')]
                 self.temp_c = float(t_s)
                 self.power_w = float(p_s)
+                self.gpu_util_pct = float(u_s)
             except Exception:
                 pass
             if self.policy.yield_to_other_apps:
@@ -235,6 +238,21 @@ class GPUGuard:
         elif self.hw['backend'] == 'mps':
             try:
                 self.vram_used_gb = torch.mps.current_allocated_memory() / (1024 ** 3)
+            except Exception:
+                pass
+            try:
+                out = subprocess.check_output(
+                    ['ioreg', '-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'],
+                    text=True,
+                    timeout=2,
+                )
+                m = re.search(r'"Device Utilization %"\s*=\s*(\d+)', out)
+                if m:
+                    self.gpu_util_pct = float(m.group(1))
+                if self.vram_used_gb < 0.01:
+                    mm = re.search(r'"In use system memory"\s*=\s*(\d+)', out)
+                    if mm:
+                        self.vram_used_gb = int(mm.group(1)) / (1024 ** 3)
             except Exception:
                 pass
 

@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT_DIR))
 
 from shared.version import APP_VERSION, RELEASES_API, RELEASES_PAGE, is_version_allowed, parse_version
 from worker.engine import DiLoCoWorker
-from worker.gpu_guard import GuardPolicy, apply_preset, detect_hardware
+from worker.gpu_guard import GPUGuard, GuardPolicy, apply_preset, detect_hardware
 
 CONFIG_DIR = Path.home() / '.probe-diloco'
 CONFIG_PATH = CONFIG_DIR / 'config.json'
@@ -67,6 +67,7 @@ class AppController:
     def __init__(self):
         self.lock = threading.RLock()
         self.hw = detect_hardware()
+        self.idle_guard = GPUGuard(self.hw, GuardPolicy())
         self.cfg = load_saved_config()
         self.worker: Optional[DiLoCoWorker] = None
         self.thread: Optional[threading.Thread] = None
@@ -201,26 +202,31 @@ class AppController:
     def get_state(self) -> dict:
         with self.lock:
             running = self.worker is not None and self.thread is not None and self.thread.is_alive()
-            status = self.worker.snapshot_status() if self.worker is not None else {
-                'state': 'idle',
-                'status_msg': '참여 대기 중',
-                'backend': self.hw['backend'],
-                'gpu_name': self.hw['name'],
-                'vram_total_gb': self.hw['vram_gb'],
-                'vram_used_gb': 0.0,
-                'temp_c': 0.0,
-                'power_w': 0.0,
-                'tps': 0.0,
-                'loss': 0.0,
-                'version': 0,
-                'tokens_contributed': 0,
-                'merges_done': 0,
-                'micro_batch': 0,
-                'ckpt_mode': '-',
-                'round_progress': 0.0,
-                'paused': False,
-                'pause_reason': '',
-            }
+            if self.worker is not None:
+                status = self.worker.snapshot_status()
+            else:
+                self.idle_guard.poll()
+                status = {
+                    'state': 'idle',
+                    'status_msg': '참여 대기 중',
+                    'backend': self.hw['backend'],
+                    'gpu_name': self.hw['name'],
+                    'vram_total_gb': self.hw['vram_gb'],
+                    'vram_used_gb': round(self.idle_guard.vram_used_gb, 2),
+                    'gpu_util_pct': round(self.idle_guard.gpu_util_pct, 1),
+                    'temp_c': round(self.idle_guard.temp_c, 1),
+                    'power_w': round(self.idle_guard.power_w, 1),
+                    'tps': 0.0,
+                    'loss': 0.0,
+                    'version': 0,
+                    'tokens_contributed': 0,
+                    'merges_done': 0,
+                    'micro_batch': 0,
+                    'ckpt_mode': '-',
+                    'round_progress': 0.0,
+                    'paused': False,
+                    'pause_reason': '',
+                }
             return {
                 'running': running,
                 'os': platform.system(),
@@ -337,7 +343,11 @@ APP_HTML = """<!DOCTYPE html>
       </div>
       <div class="metrics">
         <div class="mbox"><div class="mlbl">학습 속도</div><div class="mval" id="v-tps">0 tok/s</div></div>
-        <div class="mbox"><div class="mlbl">온도 / 전력</div><div class="mval" id="v-temp">- ℃</div></div>
+        <div class="mbox">
+          <div class="row"><span class="mlbl">GPU 사용률</span><span class="mlbl" id="v-temp">-</span></div>
+          <div class="mval" id="v-util">0%</div>
+          <div class="bar-bg" style="margin-top:6px;height:5px;"><div class="bar-fg" id="v-util-bar" style="background:linear-gradient(90deg,var(--green),var(--yellow),var(--red));"></div></div>
+        </div>
         <div class="mbox"><div class="mlbl">VRAM 사용</div><div class="mval" id="v-vram">0.0 GB</div></div>
         <div class="mbox"><div class="mlbl">누적 기여</div><div class="mval" id="v-tok">0.0M</div></div>
       </div>
@@ -414,7 +424,10 @@ async function poll() {
     document.getElementById('gpu-pill').textContent = `${s.gpu_name} (${s.backend.toUpperCase()} · ${s.vram_total_gb}GB)`;
     document.getElementById('state-pill').textContent = s.pause_reason || s.status_msg || s.state;
     document.getElementById('v-tps').textContent = Math.round(s.tps).toLocaleString() + ' tok/s';
-    document.getElementById('v-temp').textContent = s.temp_c ? `${s.temp_c}℃ · ${s.power_w}W` : (s.backend === 'mps' ? 'Metal 활성' : '-');
+    const util = Math.round(s.gpu_util_pct || 0);
+    document.getElementById('v-util').textContent = util + '%';
+    document.getElementById('v-util-bar').style.width = Math.min(100, Math.max(0, util)) + '%';
+    document.getElementById('v-temp').textContent = s.temp_c ? `${s.temp_c}℃ · ${s.power_w}W` : (s.backend === 'mps' ? 'Metal' : '');
     document.getElementById('v-vram').textContent = `${s.vram_used_gb} / ${s.vram_total_gb} GB`;
     document.getElementById('v-tok').textContent = `${(s.tokens_contributed/1e6).toFixed(2)}M (${s.merges_done}회)`;
     document.getElementById('v-prof').textContent = s.micro_batch ? `bs=${s.micro_batch} · ckpt=${s.ckpt_mode} · v${s.version} · loss=${s.loss}` : '프로필: 시작 시 자동 튜닝';
